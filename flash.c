@@ -22,7 +22,7 @@
 #define MEMORY_ADDRESS_SPACE 0x0007FFFF
 
 #define D0 0
-#define A0 8
+#define A0 0
 #define A8 8
 #define DATA_PINS 0xff << D0
 #define ADDR_LOW_PINS 0xff << A0
@@ -40,7 +40,20 @@
 #define CE_LOW_PIN 1 << CE_LOW
 #define BUFFER_CLK_PIN 1 << BUFFER_CLK
 
-/* Print help page */
+/* Variable indicating memory endianess used 
+ * Global variable usage is justified by non-trivial access to function
+ * which uses this variable from main (such access would be needed in
+ * case of variable change).
+ */
+char ENDIAN = 0;
+
+/* Print help page
+ *
+ * Returns nothing
+ *
+ * Argument:
+ * endian	: Memory endianess used
+ */
 void print_help(void) {
 
 	printf("Help page\nAvailable commands:\nh - print this page\n"
@@ -48,7 +61,8 @@ void print_help(void) {
 		"f - wait for file to be received over serial and write "
 		"it to memory\n"
 		"e - erase memory\n"
-		"s - shut down flash programmer\n");
+		"m - change memory endianness (current is: %s)\n"
+		"s - shut down flash programmer\n", ENDIAN ? "big" : "little");
 }
 
 /* Change letter to lowercase
@@ -184,7 +198,7 @@ void flash_prepare_programmer(void) {
  */
 void flash_enable_address(uint32_t address) {
 
-	uint which = (address & 0x1) ? CE_HIGH : CE_LOW;
+	uint which = ((address & 0x1) ^ ENDIAN) ? CE_HIGH : CE_LOW;
 	address >>= 1;
 
 	/* Set address low part */
@@ -205,7 +219,7 @@ void flash_enable_address(uint32_t address) {
 void flash_disable_address(void) {
 
 	gpio_put_masked(CE_HIGH_PIN | CE_LOW_PIN,
-		E_HIGH_PIN | CE_LOW_PIN);
+		CE_HIGH_PIN | CE_LOW_PIN);
 
 	/* Turn off LED to indicate CE is back high */
 	gpio_put(LED, 0);
@@ -223,17 +237,20 @@ void flash_disable_address(void) {
  */
 void flash_put_byte(uint32_t address, char byte) {
 
+	/* Output address and enable memory */
+	flash_enable_address(address);
+
 	/* Set data direction as output and put data */
 	gpio_set_dir_masked(DATA_PINS, DATA_PINS);
 	gpio_put_masked(DATA_PINS, ((int)byte) << D0);
-
-	/* Output address and enable memory */
-	flash_enable_address(address);
 
 	/* Enable memory input (write data) */
 	gpio_put(WE, 0);
 	sleep_us(SLEEP_TIME_US);
 	gpio_put(WE, 1);
+
+	/* Set data direstion as input to prevent any shorts if present */
+	gpio_set_dir_masked(DATA_PINS, 0);
 
 	flash_disable_address();
 	sleep_us(SLEEP_TIME_US);
@@ -353,6 +370,7 @@ int main() {
 	int n, m;
 	uint32_t prev_time, time;
 	char command;
+	char endian = 0;
 	char input_buffer[INPUT_BUFFER_SIZE];
 	char* endptr;
 	
@@ -365,7 +383,7 @@ int main() {
 	sleep_ms(2000);
 
 	printf("\n16-bit Flash programmer v0.2\nPawel Szymanski 06.2025"
-		"- rev. 10.2025\n");
+		" - rev. 10.2025\n");
 	stdio_flush();
 
 	while(1) {
@@ -419,14 +437,21 @@ int main() {
 					//printf(" %x", m);
 					flash_write_byte(n++, m);
 				}
+
+				printf("Successfully written new program to memory.\n");
 			} break;
 			case 'e': { /* Erase memory */
 				flash_chip_erase();
 			} break;
 			case 's': {
-				printf("Shutting down...");
+				printf("Shutting down...\n");
 				sleep_ms(500);
 				return 0;
+			} break;
+			case 'm': {
+				/* Invert endianess */
+				ENDIAN = 1 - ENDIAN;
+				printf("Changed endianness to: %s\n", ENDIAN ? "big" : "little");
 			} break;
 			default: /* unknown command */
 				printf("Unknown command '%c'\n", command);
